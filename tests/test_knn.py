@@ -161,6 +161,19 @@ def test_snn_connectivities_is_seurats_jaccard():
     assert snn_connectivities(d, prune=0.5).toarray()[(want > 0) & (want < 0.5)].sum() == 0
 
 
+
+def test_snn_counts_a_neighbour_at_distance_zero():
+    """A duplicate cell is stored at distance 0: it is a neighbour, so it counts in the
+    neighbour sets even though the stored value is zero."""
+    from knn import snn_connectivities
+    # 0 and 1 are duplicates (distance 0); each also has neighbour 2
+    d = sp.csr_matrix((np.array([0.0, 1.0, 0.0, 1.0, 1.0, 1.0]),
+                       (np.array([0, 0, 1, 1, 2, 2]), np.array([1, 2, 0, 2, 0, 1]))), shape=(3, 3))
+    assert d.nnz == 6                       # the zeros are stored
+    got = snn_connectivities(d).toarray()
+    np.testing.assert_allclose(got, np.ones((3, 3)))  # every set is {0, 1, 2}
+
+
 def test_connectivities_option(tmp_path):
     """--connectivities: umap overrides --flavor gauss; snn replaces the weights, not the neighbours."""
     import subprocess
