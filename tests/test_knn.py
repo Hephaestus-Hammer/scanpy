@@ -3,9 +3,12 @@ root plus a nested /connectivities CSR, round-tripping through
 readers.read_neighbors.
 """
 
+import importlib.util
+
 import anndata as ad
 import h5py
 import numpy as np
+import pytest
 import scipy.sparse as sp
 
 from knn import compute_neighbors, write_neighbors_graph
@@ -117,6 +120,7 @@ def test_n_jobs_reaches_scanpy_and_is_restored():
     assert seen["n_jobs"] == 3 and sc.settings.n_jobs == before
 
 
+@pytest.mark.skipif(importlib.util.find_spec("obkit") is None, reason="obkit not installed")
 def test_knn_logs_phases(tmp_path):
     """knn.py runs end to end and logs load / knn / write phases next to its output,
     as pca.py does."""

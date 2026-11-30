@@ -76,18 +76,7 @@ from common import cli  # noqa: E402
 
 from writers import NeighborGraph, read_embeddings, write_graph  # noqa: E402
 
-try:
-    from phases import phase  # noqa: E402
-    from obkit.logger import init_logger  # noqa: E402
-except ImportError:                               # obkit not installed: profiling off
-    from contextlib import contextmanager
-
-    def init_logger(*args, **kwargs):
-        pass
-
-    @contextmanager
-    def phase(name):
-        yield {}
+from phases import init_logger, phase  # noqa: E402  (obkit optional: see src/phases.py)
 
 
 def parse_args():

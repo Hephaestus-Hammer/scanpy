@@ -1,12 +1,17 @@
 """knn.py and cluster.py run end to end and log load / compute / write phases to
 <output_dir>/obkit-events.jsonl, as pca.py does."""
 
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
+
+# phases are logged only with obkit installed (src/phases.py)
+pytestmark = pytest.mark.skipif(importlib.util.find_spec("obkit") is None, reason="obkit not installed")
 
 ROOT = Path(__file__).resolve().parent.parent
 
