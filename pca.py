@@ -20,8 +20,9 @@ Implementation notes
 
 --solver randomized / lanczos (added for concordance-bench Phase 2)
 -------------------------------------------------------------------
-Both now run here, on the sparse matrix, with the centring kept implicit (fix 2b
-below), instead of going through sc.pp.pca:
+Both run here with the centring kept implicit (fix 2b below), instead of going
+through sc.pp.pca: lanczos on the sparse matrix as loaded, randomized on dense input
+only (--dense true; on sparse input it is rejected, see validate_args):
 
   randomized  Halko-Martinsson-Tropp randomized range finder: a Gaussian test
               matrix of n_components + --n_oversamples columns, --n_iter power
@@ -90,10 +91,21 @@ FIX OPTIONS, in increasing order of work:
 --solver covariance_eigh
 ------------------------
 A direct method: eigendecomposition of the gene covariance (Gram) matrix, with
-no iterations, tolerance or random start, so --random_seed has no effect on it.
-Works on sparse and dense input. Exposed for deterministic baselines, where it
-removes arpack's random start vector as a source of run-to-run variation even
-though the two agree closely (see above).
+no iterations, tolerance or random start, so it takes no --random_seed. Works on
+sparse and dense input. Exposed for deterministic baselines, where it removes
+arpack's random start vector as a source of run-to-run variation even though the
+two agree closely (see above).
+
+Solver, input and seed are checked before anything runs (validate_args)
+----------------------------------------------------------------------
+A combination that would not run as asked is an error, not a warning on stderr:
+
+  --solver randomized, sparse input    rejected: pass --dense true (on sparse input
+                                       sklearn's PCA would run arpack, see below)
+  --solver full, sparse input          sklearn refuses it: pass --dense true
+  --solver full / covariance_eigh      deterministic: --random_seed is rejected
+  --solver arpack / randomized /       seeded: --random_seed is required
+           lanczos
 """
 
 import argparse
@@ -151,10 +163,9 @@ def parse_args():
                    help="BLAS threads (0 = inherit OMP_NUM_THREADS)")
     p.add_argument("--n_components", type=int, required=True,
                    help="Number of principal components to compute")
-    # TODO: --solver full is exact and uses no RNG; it should not need (or accept)
-    # --random_seed. Make this optional and reject it when solver == "full".
-    p.add_argument("--random_seed", type=int, required=True,
-                   help="Seed for randomized solvers (and for reproducibility)")
+    p.add_argument("--random_seed", type=int, default=None,
+                   help="Seed for the seeded solvers (arpack, randomized, lanczos): required "
+                        "there, rejected for the deterministic ones (full, covariance_eigh)")
     return p.parse_args()
 
 
@@ -285,25 +296,30 @@ def run_pca(adata, args):
     return embedding, loadings, variance, variance_ratio
 
 
-def validate_args(args):
-    #chunked = args.chunked == "true"
-    chunked = False
+SEEDED = {"arpack", "randomized", "lanczos"}  # random start vector / test matrix
+DETERMINISTIC = {"full", "covariance_eigh"}   # no RNG
 
-    if chunked:
-        if args.chunk_size is None:
-            sys.exit("error: --chunk_size is required when --chunked=true")
-        if args.solver is not None:
-            sys.exit("error: --solver must not be set when --chunked=true (IncrementalPCA ignores it)")
-    else:
-        if args.chunk_size is not None:
-            sys.exit("error: --chunk_size must not be set when --chunked=false")
-        if args.solver is None:
-            sys.exit("error: --solver is required when --chunked=false")
+
+def validate_args(args):
+    """Reject a solver, input and seed combination that would not run as asked, instead of
+    letting sklearn refuse it mid-run or a seed go unused. (The chunked / IncrementalPCA
+    checks return with --chunked, which is not exposed.)"""
+    if args.solver == "randomized" and args.dense != "true":
+        sys.exit("error: --solver randomized needs --dense true: on sparse input sklearn's PCA "
+                 "accepts only arpack and covariance_eigh, and scanpy would run arpack instead")
+    if args.solver == "full" and args.dense != "true":
+        sys.exit("error: --solver full needs --dense true: sklearn refuses sparse input for it, "
+                 "and scanpy would substitute another solver")
+    if args.solver in DETERMINISTIC and args.random_seed is not None:
+        sys.exit(f"error: --solver {args.solver} is deterministic and takes no --random_seed")
+    if args.solver in SEEDED and args.random_seed is None:
+        sys.exit(f"error: --solver {args.solver} is seeded: pass --random_seed")
 
 
 
 def main():
     args = parse_args()
+    validate_args(args)
     print(f"Full command: {' '.join(sys.argv)}")
     for k in ("output_dir", "name", "normalized_selected_h5", "solver", "n_components", "random_seed"):
         print(f"  {k}: {getattr(args, k)}")
@@ -312,10 +328,6 @@ def main():
     init_logger(str(args.output_dir))
 
     with phase("load") as attrs:
-        if args.solver == "full" and args.dense != "true":
-            raise SystemExit("--solver full is dense-only (sklearn refuses sparse "
-                             "input); pass --dense true rather than let scanpy "
-                             "silently substitute another solver")
         adata = load_matrix(args.normalized_selected_h5, dense=args.dense == "true")
         if args.dtype != "input":
             adata.X = adata.X.astype(args.dtype)
