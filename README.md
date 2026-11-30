@@ -48,3 +48,16 @@ Exports the resolved environment to `envs/scanpy.yml`. The environment is named 
 ## Citation
 
 If you use this module in your research, please cite it using the information in `CITATION.cff`.
+
+## Profiling (optional)
+
+`pca`, `knn` and `cluster` have profiled twins, `pca-prof`, `knn-prof` and
+`cluster-prof` (`prof-*.py`, `src/prof.py`): the same script, same arguments, run
+under [denet](https://github.com/btraven00/denet), which writes
+`<output_dir>/denet.jsonl` (CPU, memory, threads, GPU) and `module.log`. Each job
+starts with cold compilation caches (numba, CuPy); `PROF_CACHE=warm` keeps the
+shared ones. `pca.py` also logs its load / pca / write phases to
+`<output_dir>/obkit-events.jsonl` with [obkit](https://github.com/omnibenchmark/obkit).
+
+Both are optional: without denet the `-prof` entrypoints run the script
+unprofiled, and without obkit no phases are logged. Nothing else changes.

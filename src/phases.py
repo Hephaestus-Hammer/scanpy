@@ -1,9 +1,15 @@
-"""Phase boundary helper around obkit.logger.
+"""Phase boundary helper around obkit.logger; obkit is optional.
 
 Copied from the rapids-singlecell module to keep wire format identical.
 TODO: promote to obkit so both modules can `from obkit.logger import phase`.
 
+With obkit installed, `init_logger(dir)` opens <dir>/obkit-events.jsonl and each
+`phase` writes a start and an end record. Without it, both are no-ops and the
+module runs the same, unlogged.
+
 Usage:
+
+    from phases import init_logger, phase
 
     init_logger(output_dir)
     with phase("load") as attrs:
@@ -13,12 +19,23 @@ Usage:
 
 from contextlib import contextmanager
 
-from obkit.logger import emit
+try:
+    from obkit.logger import emit, init_logger
+except ImportError:  # obkit not installed: phases are not logged
+    emit = None
+
+    def init_logger(path):
+        pass
+
+__all__ = ["init_logger", "phase"]
 
 
 @contextmanager
 def phase(name):
     attrs = {}
+    if emit is None:
+        yield attrs
+        return
     emit(name, "start")
     try:
         yield attrs

@@ -84,8 +84,7 @@ from threadpoolctl import threadpool_limits
 sys.path.insert(0, str(Path(__file__).parent / "src"))  # vendored `common` (src/common) + module-local writers
 from common import cli  # noqa: E402
 from writers import Embedding, Loadings, write_embeddings, write_loadings  # noqa: E402
-from phases import phase  # noqa: E402
-from obkit.logger import init_logger  # noqa: E402
+from phases import init_logger, phase  # noqa: E402  (obkit optional: see src/phases.py)
 
 
 def parse_args():
