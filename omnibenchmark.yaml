@@ -2,13 +2,10 @@
 
 entrypoints:
   pca: pca.py
-  knn: knn.py
-  cluster: cluster.py
-  # the same scripts under denet (<output_dir>/denet.jsonl, module.log) if it is installed,
-  # unprofiled otherwise: src/prof.py. A file, not `denet pca.py`: ob runs an entrypoint as
-  # a file path, and `denet pca.py` as `python3 denet pca.py`.
   pca-prof: prof-pca.py
+  knn: knn.py
   knn-prof: prof-knn.py
+  cluster: cluster.py
   cluster-prof: prof-cluster.py
   normalize: normalize.py
   feat-select: feat-select.py
