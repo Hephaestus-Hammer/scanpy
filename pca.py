@@ -4,9 +4,10 @@ PCA module (scanpy-backed) for omnibenchmark.
 
 Output
 ------
-File: {output_dir}/{name}_embedding.tsv
+embedding_tsv and loadings_tsv, at the paths ob passes as `--output <id>=PATH`
+(api 0.8); command line parsed with obkit (`obkit.cli`).
 
-Tab-separated, with header row:
+embedding_tsv: tab-separated, with header row:
   cell_id  PC1  PC2  ...  PC{n_components}
 
 One row per cell; values are float64 PCA scores.
@@ -72,6 +73,7 @@ FIX OPTIONS, in increasing order of work:
 import argparse
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import h5py
@@ -80,47 +82,40 @@ import scipy.sparse as sp
 import anndata as ad
 import scanpy as sc
 from threadpoolctl import threadpool_limits
+from obkit import cli
+from obkit.logger import init_logger
 
-sys.path.insert(0, str(Path(__file__).parent / "src"))  # vendored `common` (src/common) + module-local writers
-from common import cli  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parent / "src"))  # module-local writers, phases
 from writers import Embedding, Loadings, write_embeddings, write_loadings  # noqa: E402
 from phases import phase  # noqa: E402
-from obkit.logger import init_logger  # noqa: E402
 
 
-def parse_args():
-    # We own the parser; src/common/cli injects the shared contract (base args + the
-    # `PCA` stage I/O from common/schema). This module's method params are
-    # hand-rolled below, so the whole CLI stays visible here.
-    p = argparse.ArgumentParser(description="PCA module (scanpy-backed)")
-    cli.add_base_args(p)             # --output_dir, --name
-    cli.add_stage_args(p, "PCA")     # --normalized_selected_h5
-    p.add_argument("--solver", type=str, required=True,
-                   choices=["arpack", "randomized", "full"], help="PCA solver")
-    # Dense vs sparse is its own axis, not a side effect of the solver: the
-    # paper contrasts the two, and only the dense path puts real work through
-    # BLAS-3. Materialised in the loader so peak RSS reflects the format under
-    # test instead of holding a sparse and a dense copy at once.
-    p.add_argument("--dense", type=str, default="false", choices=["true", "false"],
-                   help="materialise the matrix dense before PCA")
-    # Snakemake exports OMP_NUM_THREADS = <rule threads> (default 1), pinning
-    # the BLAS to one thread whichever implementation is linked. 0 = inherit.
-    # Compute precision. The FEAT matrix arrives float64 (R numeric), so this
-    # module computes in float64 today; scanpy's own dtype argument sets the
-    # dtype of the *result*, not of the computation, so it cannot isolate this.
-    # "input" leaves the matrix as read.
-    p.add_argument("--dtype", type=str, default="input",
-                   choices=["input", "float32", "float64"],
-                   help="cast the matrix before PCA (input = leave as read)")
-    p.add_argument("--blas_threads", type=int, default=0,
-                   help="BLAS threads (0 = inherit OMP_NUM_THREADS)")
-    p.add_argument("--n_components", type=int, required=True,
-                   help="Number of principal components to compute")
-    # TODO: --solver full is exact and uses no RNG; it should not need (or accept)
-    # --random_seed. Make this optional and reject it when solver == "full".
-    p.add_argument("--random_seed", type=int, required=True,
-                   help="Seed for randomized solvers (and for reproducibility)")
-    return p.parse_args()
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    return (
+        cli.schema("src/common/schema/PCA.json")
+        .params(
+            solver=cli.param(str, choices=["arpack", "randomized", "full"]),
+            # Dense vs sparse is its own axis, not a side effect of the solver: the
+            # paper contrasts the two, and only the dense path puts real work through
+            # BLAS-3. Materialised in the loader so peak RSS reflects the format under
+            # test instead of holding a sparse and a dense copy at once.
+            dense=cli.param(str, default="false", choices=["true", "false"]),
+            # Compute precision. The FEAT matrix arrives float64 (R numeric), so this
+            # module computes in float64 today; scanpy's own dtype argument sets the
+            # dtype of the *result*, not of the computation, so it cannot isolate this.
+            # "input" leaves the matrix as read.
+            dtype=cli.param(str, default="input", choices=["input", "float32", "float64"]),
+            # Snakemake exports OMP_NUM_THREADS = <rule threads> (default 1), pinning
+            # the BLAS to one thread whichever implementation is linked. 0 = inherit.
+            blas_threads=cli.param(int, default=0),
+            n_components=int,
+            # TODO: --solver full is exact and uses no RNG; it should not need (or
+            # accept) --random_seed. Make this optional and reject it when solver == "full".
+            random_seed=int,
+        )
+        .outputs("embedding_tsv", "loadings_tsv")
+        .parse(argv)
+    )
 
 
 def load_matrix(h5_path, dense=False):
@@ -194,11 +189,15 @@ def validate_args(args):
 def main():
     args = parse_args()
     print(f"Full command: {' '.join(sys.argv)}")
-    for k in ("output_dir", "name", "normalized_selected_h5", "solver", "n_components", "random_seed"):
-        print(f"  {k}: {getattr(args, k)}")
+    for k, v in vars(args).items():
+        if k not in ("outputs", "from_files"):
+            print(f"  {k}: {v}")
+    for oid, path in args.outputs.items():
+        print(f"  output {oid}: {path}")
 
-    Path(args.output_dir).mkdir(parents=True, exist_ok=True)
-    init_logger(str(args.output_dir))
+    embedding_out = args.outputs["embedding_tsv"]
+    loadings_out = args.outputs["loadings_tsv"]
+    init_logger(str(embedding_out.parent))   # obkit-events.jsonl next to the outputs
 
     with phase("load") as attrs:
         if args.solver == "full" and args.dense != "true":
@@ -223,10 +222,7 @@ def main():
 
     with phase("write"):
         col_names = [f"PC{i + 1}" for i in range(embedding.shape[1])]
-        embedding_out = cli.output_path(args, "embedding_tsv", "_embedding.tsv")
         write_embeddings(Embedding(embedding, list(cell_ids), col_names), embedding_out)
-
-        loadings_out = cli.output_path(args, "loadings_tsv", "_loadings.tsv")
         write_loadings(Loadings(loadings, list(gene_ids), col_names), loadings_out)
     print(f"  wrote: {embedding_out}")
     print(f"  wrote: {loadings_out}")

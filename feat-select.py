@@ -2,28 +2,25 @@
 
 import argparse
 import sys
-from pathlib import Path
+from collections.abc import Sequence
 import h5py
 import numpy as np
 from scipy import sparse
 import scanpy as sc
+from obkit import cli
 
-sys.path.insert(0, str(Path(__file__).parent / "src"))  # vendored `common` (src/common) + module-local writers
-from common import cli  # noqa: E402
-#from writers import Embedding, Loadings, write_embeddings, write_loadings  # noqa: E402
-#from phases import phase  # noqa: E402
-#from obkit.logger import init_logger  # noqa: E402
 
-def parse_args():
-    # We own the parser; src/common/cli injects the shared contract (base args + the
-    # `FEAT` stage I/O from common/schema). This module's method params are
-    # hand-rolled below, so the whole CLI stays visible here.
-    p = argparse.ArgumentParser(description="FEAT module (scanpy-backed)")
-    cli.add_base_args(p)              # --output_dir, --name
-    cli.add_stage_args(p, "FEAT")     # --rawdata_h5ad, --normalized_h5, --filtered_cellids, --properties_info
-    p.add_argument("--flavor", type=str, required=True, help="Feature selection type")
-    p.add_argument("--number_selected", type=int, required=True, help="Number of features to select")
-    return p.parse_args()
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    return (
+        cli.schema("src/common/schema/FEAT.json")
+        .params(
+            flavor=cli.param(str, choices=["scanpy_seurat", "scanpy_cell_ranger",
+                                           "pearson_residuals", "scanpy_seurat_v3"]),
+            number_selected=int,
+        )
+        .outputs("normalized_selected_h5")
+        .parse(argv)
+    )
 
 
 def _decode(x):
@@ -151,17 +148,12 @@ def read_raw_counts(rawdata_h5ad, adata_norm, flavor):
 def main():
     args = parse_args()
 
-    # logging
-    print(f"Output directory: {args.output_dir}")
-    print(f"Module name: {args.name}")
-    print(f"rawdata.h5ad: {args.rawdata_h5ad}")
-    print(f"normalized.h5: {args.normalized_h5}")
-    print(f"flavor: {args.flavor}")
-    print(f"number_selected: {args.number_selected}")
-
-
-    output_dir = Path(args.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Full command: {' '.join(sys.argv)}")
+    for k, v in vars(args).items():
+        if k not in ("outputs", "from_files"):
+            print(f"  {k}: {v}")
+    for oid, path in args.outputs.items():
+        print(f"  output {oid}: {path}")
 
     adata_norm = read_tenx_matrix(args.normalized_h5)
 
@@ -196,7 +188,7 @@ def main():
     # Write a simple output file
     adata_selected = adata_norm[:, sel_feats].copy()
 
-    output_file = cli.output_path(args, "normalized_selected_h5", "_normalized_selected.h5")
+    output_file = args.outputs["normalized_selected_h5"]
     print(f"output_file: {output_file}")
 
     write_tenx_matrix(adata_selected, output_file)

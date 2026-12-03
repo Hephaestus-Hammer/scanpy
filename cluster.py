@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Leiden clustering module (scanpy-backed) for omnibenchmark.
 
-Reads {name}_neighbors.h5 (the kNN distances + connectivities from the knn
-entrypoint), runs Leiden on the connectivities, and writes:
-  {output_dir}/{name}_clusters.tsv  — cell_id<TAB>cluster
+Reads the kNN distances + connectivities from the knn entrypoint, runs Leiden
+on the connectivities, and writes cell_id<TAB>cluster.
+
+One entrypoint for two stages, told apart by the input flag ob passes:
+  CLUST    --neighbors_h5            -> clusters_tsv
+  CLUST_C  --neighbors_corrected_h5  -> clusters_corrected_tsv (batch-corrected)
+The output goes to the path ob passes as `--output <id>=PATH` (api 0.8).
+Command line parsed with obkit (`obkit.cli`).
 
 Flavor / partition type
 ------------------------
@@ -18,7 +23,6 @@ When --flavor leidenalg, --partition_type selects the objective:
 
 from __future__ import annotations
 
-import argparse
 import logging
 import sys
 from pathlib import Path
@@ -26,9 +30,9 @@ from pathlib import Path
 import anndata as ad
 import numpy as np
 import scanpy as sc
+from obkit import cli
 
-sys.path.insert(0, str(Path(__file__).parent / "src"))
-from common import cli  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parent / "src"))  # module-local writers
 from writers import Labels, read_graph, write_labels  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -40,27 +44,12 @@ _PARTITION_CLASSES = {
 }
 _RESOLUTION_AWARE = {"RBConfiguration", "CPM"}
 
-
-def parse_args():
-    # We own the parser; src/common/cli injects the shared contract (base args + the
-    # `CLUST` stage I/O from common/schema). This module's method params are
-    # hand-rolled below, so the whole CLI stays visible here.
-    p = argparse.ArgumentParser(description="Leiden clustering module (scanpy-backed)")
-    cli.add_base_args(p)            # --output_dir, --name
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--neighbors_h5", dest="neighbors_h5", type=Path,
-                   help="H5 file with neighbors")
-    g.add_argument("--neighbors_corrected_h5", dest="neighbors_h5", type=Path,
-                   help="H5 file with neighbors (corrected embedding)")
-    p.add_argument("--resolution", type=float, required=True,
-                   help="Resolution controlling cluster granularity")
-    p.add_argument("--random_seed", type=int, required=True, help="Random seed")
-    p.add_argument("--flavor", choices=["igraph", "leidenalg"], required=True,
-                   help="Leiden backend flavor")
-    p.add_argument("--partition_type", choices=list(_PARTITION_CLASSES),
-                   default="RBConfiguration",
-                   help="Partition type (only used when --flavor leidenalg)")
-    return p.parse_args()
+# One entrypoint, two stages. Each stage passes a different input flag and
+# expects a different output: stage -> (input id, output id).
+STAGES = {
+    "CLUST": ("neighbors_h5", "clusters_tsv"),
+    "CLUST_C": ("neighbors_corrected_h5", "clusters_corrected_tsv"),
+}
 
 
 def build_adata(neighbors_h5):
@@ -99,21 +88,35 @@ def cluster_leiden(adata, flavor, partition_type, resolution, random_seed):
 def main():
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    args = parse_args()
+    argv = sys.argv[1:]
+    stage = "CLUST_C" if "--neighbors_corrected_h5" in argv else "CLUST"
+    input_id, output_id = STAGES[stage]
+    args = (
+        cli.schema(f"src/common/schema/{stage}.json")
+        .params(
+            resolution=float,
+            random_seed=int,
+            flavor=cli.param(str, choices=["igraph", "leidenalg"]),
+            partition_type=cli.param(str, default="RBConfiguration",
+                                     choices=list(_PARTITION_CLASSES)),
+        )
+        .outputs(output_id)
+        .parse(argv)
+    )
     print(f"Full command: {' '.join(sys.argv)}")
-    for k in ("output_dir", "name", "neighbors_h5", "flavor", "partition_type",
-              "resolution", "random_seed"):
-        print(f"  {k}: {getattr(args, k)}")
+    print(f"  stage: {stage}")
+    for k, v in vars(args).items():
+        if k not in ("outputs", "from_files"):
+            print(f"  {k}: {v}")
+    for oid, path in args.outputs.items():
+        print(f"  output {oid}: {path}")
 
-    Path(args.output_dir).mkdir(parents=True, exist_ok=True)
-
-    adata, cell_ids = build_adata(args.neighbors_h5)
+    adata, cell_ids = build_adata(getattr(args, input_id))
     labels = cluster_leiden(
         adata, args.flavor, args.partition_type, args.resolution, args.random_seed
     )
 
-    oid = "clusters_corrected_tsv" if "clusters_corrected_tsv" in dict(args.outputs) else "clusters_tsv"  # CLUST_C
-    out = cli.output_path(args, oid, "_clusters.tsv")
+    out = args.outputs[output_id]
     write_labels(Labels(labels, cell_ids), out)
     print(f"  wrote: {out}")
 

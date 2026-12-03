@@ -20,4 +20,4 @@ benchmarks:
   - name: split-stages
     repo: https://github.com/omni-scrna/split-stages-plan
     plan: benchmark_conda.yaml
-    ref: embed-gen
+    ref: api-0.8.0
