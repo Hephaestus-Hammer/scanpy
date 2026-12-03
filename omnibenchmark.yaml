@@ -2,9 +2,11 @@
 
 entrypoints:
   pca: pca.py
-  pca-prof: denet pca.py
+  pca-prof: denet --json run pca.py
   knn: knn.py
+  knn-prof: denet --json run knn.py
   cluster: cluster.py
+  cluster-prof: denet --json run cluster.py
   normalize: normalize.py
   feat-select: feat-select.py
 

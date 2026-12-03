@@ -48,3 +48,16 @@ Exports the resolved environment to `envs/scanpy.yml`. The environment is named 
 ## Citation
 
 If you use this module in your research, please cite it using the information in `CITATION.cff`.
+
+## Profiling (optional)
+
+`pca`, `knn` and `cluster` entrypoints have profiled twins, `pca-prof`, `knn-prof` and
+`cluster-prof`, which run the same script under
+[denet](https://github.com/btraven00/denet): `denet --json run pca.py`. denet must be on
+`PATH` in the job's environment. With `--json` the JSONL trace (CPU, memory, threads)
+goes to stdout and the script's own output to stderr; under omnibenchmark both land in
+the job's log. The script runs with the same arguments and writes the same outputs, and
+the exit code is the script's.
+
+`pca.py` also logs its load / pca / write phases to `<output_dir>/obkit-events.jsonl`
+with [obkit](https://github.com/omnibenchmark/obkit), if it is installed.
