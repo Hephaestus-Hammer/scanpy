@@ -1,6 +1,6 @@
 [workspace]
 authors = ["ben <ben.uzh@proton.me>"]
-channels = ["conda-forge", "bioconda"]
+channels = ["conda-forge", "bioconda", "https://repo.prefix.dev/almost-conductor"]
 name = "scanpy"
 platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
@@ -21,6 +21,7 @@ polars = ">=1,<2"
 python-igraph = ">=0.11,<1"   # Leiden backend (cluster.py)
 leidenalg = ">=0.10,<1"
 scikit-misc = ">=0.5,<0.6"
+obkit = ">=0.1.0,<0.2"
 
 # env for quick dev tasks - avoid the regular deps
 [feature.dev.dependencies]
@@ -41,6 +42,3 @@ test = "pytest"
 [environments]
 dev = { features = ["dev"], no-default-feature = true }
 test = { features = ["test"] }
-
-[pypi-dependencies]
-obkit = ">=0.0.3, <0.0.4"

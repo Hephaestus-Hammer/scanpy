@@ -2,30 +2,23 @@
 
 import argparse
 import sys
-from pathlib import Path
+from collections.abc import Sequence
 from datetime import datetime
 import h5py
 import gzip
 import numpy as np
 from scipy import sparse
-import anndata as ad
 import scanpy as sc
+from obkit import cli
 
-sys.path.insert(0, str(Path(__file__).parent / "src"))  # vendored `common` (src/common) + module-local writers
-from common import cli  # noqa: E402
-#from writers import Embedding, Loadings, write_embeddings, write_loadings  # noqa: E402
-#from phases import phase  # noqa: E402
-#from obkit.logger import init_logger  # noqa: E402
 
-def parse_args():
-    # We own the parser; src/common/cli injects the shared contract (base args + the
-    # `NORM` stage I/O from common/schema). This module's method params are
-    # hand-rolled below, so the whole CLI stays visible here.
-    p = argparse.ArgumentParser(description="NORM module (scanpy-backed)")
-    cli.add_base_args(p)              # --output_dir, --name
-    cli.add_stage_args(p, "NORM")     # --rawdata_h5ad, --filtered_cellids
-    p.add_argument("--flavor", type=str, required=True, help="Normalization type")
-    return p.parse_args()
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    return (
+        cli.schema("src/common/schema/NORM.json")
+        .params(flavor=cli.param(str, choices=["log1pCP10k", "analyticalPearsonResiduals"]))
+        .outputs("normalized_h5")
+        .parse(argv)
+    )
 
 def write_h5_matrix(x, output_file, feature_ids, cell_ids):
     """Write sparse matrix to H5."""
@@ -63,12 +56,12 @@ def write_h5_matrix(x, output_file, feature_ids, cell_ids):
 def main():
     args = parse_args()
 
-    # logging
-    print(f"Output directory: {args.output_dir}")
-    print(f"Module name: {args.name}")
-    print(f"normalization method: {args.flavor}")
-    print(f"rawdata.h5ad: {args.rawdata_h5ad}")
-    print(f"filtered.cellids: {args.filtered_cellids}")
+    print(f"Full command: {' '.join(sys.argv)}")
+    for k, v in vars(args).items():
+        if k not in ("outputs", "from_files"):
+            print(f"  {k}: {v}")
+    for oid, path in args.outputs.items():
+        print(f"  output {oid}: {path}")
 
     # Read filtered cell IDs
     with gzip.open(args.filtered_cellids, "rt") as f:
@@ -106,7 +99,7 @@ def main():
     print(f"dim(d): {d.shape}")
 
     # Write a simple output file
-    output_file = cli.output_path(args, "normalized_h5", "_normalized.h5")
+    output_file = args.outputs["normalized_h5"]
     print(f"output_file: {output_file}")
 
     # transpose to features x cells

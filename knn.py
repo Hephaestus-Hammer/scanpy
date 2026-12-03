@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """kNN graph module (scanpy-backed) for omnibenchmark.
 
-Output HDF5: {output_dir}/{name}_neighbors.h5
+One entrypoint for two stages: NNG (--embedding_tsv, any embedding) and NNG_C
+(--corrected_tsv, batch-corrected), told apart by the input flag ob passes.
+Command line parsed with obkit (`obkit.cli`).
+
+Output HDF5: neighbors_h5 (NNG) or neighbors_corrected_h5 (NNG_C), at the path
+ob passes as `--output <id>=PATH` (api 0.8).
   Flat CSR of the kNN distance graph at the file root, matching the R metrics
   reader (graph.R::read_csr_h5), which reads these datasets from the root:
     /cell_ids   string array (n_cells,)
@@ -14,33 +19,23 @@ Output HDF5: {output_dir}/{name}_neighbors.h5
     /connectivities/{data,indices,indptr}  CSR (n_cells, n_cells)
 """
 
-import argparse
 import sys
 from pathlib import Path
 
 import anndata as ad
 import numpy as np
 import scanpy as sc
+from obkit import cli
 
-sys.path.insert(0, str(Path(__file__).parent / "src"))  # vendored `common` package (src/common)
-from common import cli  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parent / "src"))  # module-local writers
 from writers import NeighborGraph, read_embeddings, write_graph  # noqa: E402
 
-def parse_args():
-    p = argparse.ArgumentParser(description="kNN graph module (scanpy-backed)")
-    cli.add_base_args(p)                # --output_dir, --name
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--embedding_tsv", dest="embedding_tsv", type=Path,
-                   help="Embedding TSV (cell_ids as rownames) from any "
-                        "embedding-producing stage (PCA, ISOMAP, ...)")
-    g.add_argument("--corrected_tsv", dest="embedding_tsv", type=Path,
-                   help="Batch-corrected embedding TSV (cell_ids as rownames)")
-    p.add_argument("--n_neighbors", type=int, required=True,
-                   help="Number of nearest neighbors")
-    p.add_argument("--flavor", type=str, required=True,
-                   choices=["umap", "gauss"], help="Method to compute connectivities")
-    p.add_argument("--random_seed", type=int, required=True, help="Random seed")
-    return p.parse_args()
+# One entrypoint, two stages. Each stage passes a different input flag and
+# expects a different output: stage -> (input id, output id).
+STAGES = {
+    "NNG": ("embedding_tsv", "neighbors_h5"),
+    "NNG_C": ("corrected_tsv", "neighbors_corrected_h5"),
+}
 
 
 def write_neighbors_graph(adata, out):
@@ -50,19 +45,28 @@ def write_neighbors_graph(adata, out):
 
 
 def main():
-    args = parse_args()
-
-    # some LOGGING
+    argv = sys.argv[1:]
+    stage = "NNG_C" if "--corrected_tsv" in argv else "NNG"
+    input_id, output_id = STAGES[stage]
+    args = (
+        cli.schema(f"src/common/schema/{stage}.json")
+        .params(
+            n_neighbors=int,
+            flavor=cli.param(str, choices=["umap", "gauss"]),
+            random_seed=int,
+        )
+        .outputs(output_id)
+        .parse(argv)
+    )
     print(f"Full command: {' '.join(sys.argv)}")
-    for k in ("output_dir", "name", "embedding_tsv", "n_neighbors", "flavor", "random_seed"):
-        print(f"  {k}: {getattr(args, k)}")
-    outputs = dict(args.outputs)
-    for key, path in outputs.items():
-        print(f"[outputs] {key}: {path}")
+    print(f"  stage: {stage}")
+    for k, v in vars(args).items():         # input and params, in declaration order
+        if k not in ("outputs", "from_files"):
+            print(f"  {k}: {v}")
+    for oid, path in args.outputs.items():
+        print(f"  output {oid}: {path}")
 
-    Path(args.output_dir).mkdir(parents=True, exist_ok=True)
-
-    emb = read_embeddings(args.embedding_tsv)
+    emb = read_embeddings(getattr(args, input_id))
 
     adata = ad.AnnData(X=np.zeros((emb.matrix.shape[0], 1)))
     adata.obs_names = emb.row_ids
@@ -71,8 +75,7 @@ def main():
     sc.pp.neighbors(adata, n_neighbors=args.n_neighbors, method=args.flavor,
                     use_rep="X_pca", random_state=args.random_seed)
 
-    oid = "neighbors_corrected_h5" if "neighbors_corrected_h5" in dict(args.outputs) else "neighbors_h5"  # NNG_C
-    write_neighbors_graph(adata, cli.output_path(args, oid, "_neighbors.h5"))
+    write_neighbors_graph(adata, args.outputs[output_id])
 
 
 if __name__ == "__main__":
