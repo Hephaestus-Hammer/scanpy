@@ -52,12 +52,12 @@ If you use this module in your research, please cite it using the information in
 ## Profiling (optional)
 
 `pca`, `knn` and `cluster` have profiled twins, `pca-prof`, `knn-prof` and
-`cluster-prof` (`prof-*.py`, `src/prof.py`): the same script, same arguments, run
-under [denet](https://github.com/btraven00/denet), which writes
-`<output_dir>/denet.jsonl` (CPU, memory, threads, GPU) and `module.log`. Each job
-starts with cold compilation caches (numba, CuPy); `PROF_CACHE=warm` keeps the
-shared ones. `pca.py` also logs its load / pca / write phases to
-`<output_dir>/obkit-events.jsonl` with [obkit](https://github.com/omnibenchmark/obkit).
+`cluster-prof`, which run the same script under
+[denet](https://github.com/btraven00/denet): `denet --json run pca.py`. denet must be on
+`PATH` in the job's environment. With `--json` the JSONL trace (CPU, memory, threads)
+goes to stdout and the script's own output to stderr; under omnibenchmark both land in
+the job's log. The script runs with the same arguments and writes the same outputs, and
+the exit code is the script's.
 
-Both are optional: without denet the `-prof` entrypoints run the script
-unprofiled, and without obkit no phases are logged. Nothing else changes.
+`pca.py` also logs its load / pca / write phases to `<output_dir>/obkit-events.jsonl`
+with [obkit](https://github.com/omnibenchmark/obkit), if it is installed.
