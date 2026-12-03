@@ -51,7 +51,7 @@ If you use this module in your research, please cite it using the information in
 
 ## Profiling (optional)
 
-`pca`, `knn` and `cluster` have profiled twins, `pca-prof`, `knn-prof` and
+`pca`, `knn` and `cluster` entrypoints have profiled twins, `pca-prof`, `knn-prof` and
 `cluster-prof`, which run the same script under
 [denet](https://github.com/btraven00/denet): `denet --json run pca.py`. denet must be on
 `PATH` in the job's environment. With `--json` the JSONL trace (CPU, memory, threads)

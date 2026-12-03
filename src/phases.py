@@ -17,6 +17,7 @@ Usage:
         attrs["n_cells"] = adata.n_obs
 """
 
+import contextlib
 from contextlib import contextmanager
 
 try:
@@ -30,12 +31,15 @@ except ImportError:  # obkit not installed: phases are not logged
 __all__ = ["init_logger", "phase"]
 
 
-@contextmanager
 def phase(name):
-    attrs = {}
     if emit is None:
-        yield attrs
-        return
+        return contextlib.nullcontext({})
+    return _phase(name)
+
+
+@contextmanager
+def _phase(name):
+    attrs = {}
     emit(name, "start")
     try:
         yield attrs
