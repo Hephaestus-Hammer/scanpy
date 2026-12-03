@@ -37,9 +37,10 @@ umap    UMAP's fuzzy simplicial set (scanpy's method="umap"), whatever --flavor 
 snn     Seurat's shared-nearest-neighbour graph: for cells i and j with neighbour
         sets N_i and N_j (each cell itself included, k = n_neighbors),
         |N_i & N_j| / |N_i | N_j|, over every pair sharing a neighbour; edges below
-        --snn_prune (default 1/15, Seurat's prune.SNN) removed; diagonal 1. The same
-        definition every kNN module uses, so --connectivities snn gives one graph
-        whichever module found the neighbours.
+        --snn_prune (default 1/15, Seurat's prune.SNN) removed; diagonal 1. The index
+        is igraph's (Graph.similarity_jaccard, loops=True). The same definition every
+        kNN module uses, so --connectivities snn gives one graph whichever module
+        found the neighbours.
 
 Threads (--n_jobs)
 ------------------
@@ -140,19 +141,34 @@ def trim_distances(d, k):
     return sp.csr_matrix((dist[take], (rows[take], cols[take])), shape=d.shape)
 
 
-def snn_connectivities(distances, prune=1 / 15):
-    """Seurat's SNN graph from a kNN graph's neighbour sets (its stored entries, each cell
-    itself added): the Jaccard index |N_i & N_j| / |N_i | N_j| for every pair sharing a
-    neighbour, entries below `prune` dropped. Symmetric, diagonal 1."""
+def snn_connectivities(distances, prune=1 / 15, chunk=1_000_000):
+    """Seurat's SNN graph (FindNeighbors' prune.SNN) from a kNN graph, with igraph's
+    Jaccard index: Graph.similarity_jaccard(mode="out", loops=True) is
+    |N_i & N_j| / |N_i | N_j| over out-neighbour sets with each cell itself included.
+    Neighbours are the stored entries (a duplicate cell at distance 0 is stored and is a
+    neighbour). igraph is asked only for the pairs that share a neighbour (A A^T, self
+    included), the only ones with a non-zero index, in chunks; edges below `prune`
+    dropped. Symmetric, diagonal 1. The same graph every kNN module writes for snn."""
+    import igraph
+
+    distances = sp.csr_matrix(distances)
     n = distances.shape[0]
-    a = sp.csr_matrix((np.ones(distances.nnz, dtype=np.float32), distances.indices.copy(),
-                       distances.indptr.copy()), shape=(n, n))
-    a = ((a + sp.identity(n, dtype=np.float32, format="csr")) > 0).astype(np.float32)
-    k = np.asarray(a.sum(axis=1)).ravel()
-    shared = (a @ a.T).tocoo()
-    jac = shared.data / (k[shared.row] + k[shared.col] - shared.data)
+    rows = np.repeat(np.arange(n), np.diff(distances.indptr))
+    cols = distances.indices
+    g = igraph.Graph(n=n, edges=list(zip(rows.tolist(), cols.tolist())), directed=True)
+    a = sp.csr_matrix((np.ones(len(rows), dtype=np.int32), (rows, cols)), shape=(n, n))
+    a = a + sp.identity(n, dtype=np.int32, format="csr")
+    cand = sp.triu(a @ a.T).tocoo()                     # i <= j sharing a neighbour
+    r, c = cand.row, cand.col
+    jac = np.concatenate([
+        g.similarity_jaccard(pairs=list(zip(r[s:s + chunk].tolist(), c[s:s + chunk].tolist())),
+                             mode="out", loops=True)
+        for s in range(0, len(r), chunk)]) if len(r) else np.zeros(0)
     keep = jac >= prune
-    return sp.csr_matrix((jac[keep], (shared.row[keep], shared.col[keep])), shape=(n, n))
+    r, c, jac = r[keep], c[keep], jac[keep]
+    off = r != c                                          # mirror the upper triangle
+    return sp.csr_matrix((np.concatenate([jac, jac[off]]),
+                          (np.concatenate([r, c[off]]), np.concatenate([c, r[off]]))), shape=(n, n))
 
 
 def compute_neighbors(adata, n_neighbors, flavor, random_seed, transformer="auto",
