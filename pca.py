@@ -13,10 +13,15 @@ One row per cell; values are float64 PCA scores.
 
 Implementation notes
 --------------------
-- Genes are mean-centered (only) before PCA via sc.pp.pca(zero_center=True).
-  No per-gene variance scaling — matches scrapper/rapids-singlecell. If
-  alternative scaling is needed later, expose it as a new --pca_type variant
-  rather than as an independent flag.
+- Genes are mean-centered before PCA via sc.pp.pca(zero_center=True).
+- --scale false (default): centred only, no per-gene variance scaling, the
+  estimand of every pipeline in the main benchmark.
+- --scale true: every gene divided by its standard deviation first, with
+  sc.pp.scale(zero_center=False, max_value=None), so a sparse matrix stays
+  sparse and every solver runs on the input it runs on unscaled. sc.pp.pca
+  then centres, so the PCA is that of (X - mean) / sd: unit variance, as
+  Seurat's ScaleData and brisc's pca(scale=True), without clipping (clipping
+  needs the centred, dense matrix).
 
 --solver randomized on sparse input was silently ignored (measured 2026-08-15)
 -----------------------------------------------------------------------------
@@ -131,6 +136,9 @@ def parse_args():
     p.add_argument("--dtype", type=str, default="input",
                    choices=["input", "float32", "float64"],
                    help="cast the matrix before PCA (input = leave as read)")
+    p.add_argument("--scale", type=str, default="false", choices=["true", "false"],
+                   help="true: scale every gene to unit variance before PCA (no clipping); "
+                        "false: centre only")
     p.add_argument("--blas_threads", type=int, default=0,
                    help="BLAS threads (0 = inherit OMP_NUM_THREADS)")
     p.add_argument("--n_components", type=int, required=True,
@@ -203,6 +211,10 @@ def run_pca(adata, args):
         print(f"  blas threads limited to {limits} "
               f"(OMP_NUM_THREADS was {os.environ.get('OMP_NUM_THREADS', 'unset')})")
     with threadpool_limits(limits=limits):
+      if getattr(args, "scale", "false") == "true":
+        # unit variance without centring: X stays sparse; sc.pp.pca centres below
+        sc.pp.scale(adata, zero_center=False, max_value=None)
+        print("  scaled every gene to unit variance (not clipped)")
       sc.pp.pca(
         adata,
         n_comps=args.n_components,
@@ -245,7 +257,7 @@ def main():
     args = parse_args()
     validate_args(args)
     print(f"Full command: {' '.join(sys.argv)}")
-    for k in ("output_dir", "name", "normalized_selected_h5", "solver", "n_components", "random_seed"):
+    for k in ("output_dir", "name", "normalized_selected_h5", "solver", "n_components", "random_seed", "scale"):
         print(f"  {k}: {getattr(args, k)}")
 
     Path(args.output_dir).mkdir(parents=True, exist_ok=True)

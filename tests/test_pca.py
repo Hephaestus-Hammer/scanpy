@@ -66,3 +66,19 @@ def test_valid_combinations_pass(solver, seed, dense):
 def test_invalid_combinations_raise(solver, seed, dense, message):
     with pytest.raises(SystemExit, match=message):
         validate_args(_cli(solver, seed, dense))
+
+
+def test_scale_true_is_the_pca_of_standardised_genes():
+    """--scale true: the PCA of (X - mean) / sd, while a sparse X stays sparse for the solver."""
+    a = _adata(seed=3)
+    X = a.X.toarray()
+    Z = (X - X.mean(0)) / X.std(0, ddof=1)
+    ref = ad.AnnData(X=Z)
+    args = _args("covariance_eigh", None)
+    emb_ref, *_ = run_pca(ref, args)
+    args.scale = "true"
+    emb_s, *_ = run_pca(a, args)
+    assert sp.issparse(a.X)  # scaled in place, still sparse
+    np.testing.assert_allclose(np.abs(emb_s), np.abs(emb_ref), rtol=1e-6, atol=1e-8)
+    emb_c, *_ = run_pca(_adata(seed=3), _args("covariance_eigh", None))
+    assert not np.allclose(np.abs(emb_c), np.abs(emb_s), atol=1e-3)  # a different PCA from centred only
